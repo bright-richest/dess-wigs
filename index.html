@@ -1035,6 +1035,34 @@ body.scroll-locked{position:fixed;left:0;right:0;width:100%;overflow:hidden;over
   .card-actions{gap:6px}
   .card-actions .card-add,.card-actions .order{font-size:9px;letter-spacing:.1em;padding:10px 3px}
 }
+
+/* ===== Shop by Texture small page =====
+   Tapping a texture panel opens this page over the site —
+   no scrolling down to the shop. It shows only that
+   texture's wigs in a grid, each with Add to Bag and Order;
+   tapping a wig opens quick view over it. The page behind
+   stays locked; closing returns to the exact spot. */
+.texture-page{position:fixed;inset:0;z-index:80;background:#030303;display:none;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.texture-page.open{display:block;animation:textureIn .32s cubic-bezier(.22,1,.36,1)}
+@keyframes textureIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.texture-page.open{animation:none}}
+.texture-page-head{position:sticky;top:0;z-index:2;background:rgba(3,3,3,.94);backdrop-filter:blur(14px);border-bottom:1px solid #1c1c1c}
+.texture-page-head .wrap{display:flex;align-items:center;gap:18px;padding-top:18px;padding-bottom:18px}
+.texture-page-head .titles{flex:1;min-width:0}
+.texture-page-head h2{font-size:clamp(30px,4vw,46px);margin:6px 0 0}
+.texture-page-head .note{color:var(--muted);font-size:13px;margin:6px 0 0}
+.texture-page-count{color:var(--muted);font-size:12px;white-space:nowrap}
+.texture-close{width:48px;height:48px;flex:none;border-radius:50%;border:1px solid var(--line2);background:rgba(0,0,0,.4);color:var(--white);font-size:26px;line-height:1;display:grid;place-items:center}
+.texture-close:hover,.texture-close:focus-visible{border-color:var(--white)}
+.texture-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:34px 18px;padding-top:34px;padding-bottom:calc(64px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+body.texture-open .wa-float{display:none}
+@media(max-width:1000px){.texture-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:720px){
+  .texture-page-head .wrap{gap:12px;padding-top:14px;padding-bottom:14px}
+  .texture-page-head h2{font-size:30px}
+  .texture-page-count{display:none}
+  .texture-grid{grid-template-columns:1fr 1fr;gap:26px 12px;padding-top:24px}
+}
 </style>
 </head>
 <body>
@@ -1268,6 +1296,18 @@ body.scroll-locked{position:fixed;left:0;right:0;width:100%;overflow:hidden;over
       <a class="pick quick-wa" id="quickOrder" target="_blank" rel="noopener"><svg class="icon wa" aria-hidden="true"><use href="#i-wa"/></svg><span>Order on WhatsApp</span></a>
     </div>
   </div>
+</div>
+<div class="texture-page" id="texturePage" role="dialog" aria-modal="true" aria-labelledby="texturePageTitle" aria-hidden="true">
+  <div class="texture-page-head"><div class="wrap">
+    <div class="titles">
+      <div class="label">Shop by texture</div>
+      <h2 id="texturePageTitle">Straight</h2>
+      <p class="note" id="texturePageNote"></p>
+    </div>
+    <span class="texture-page-count" id="texturePageCount"></span>
+    <button type="button" class="texture-close" id="textureClose" aria-label="Close texture page">×</button>
+  </div></div>
+  <div class="wrap"><div class="texture-grid" id="textureGrid"></div></div>
 </div>
 <div class="lenback" id="lenBack"></div>
 <div class="lensheet" id="lenSheet" role="dialog" aria-modal="true" aria-labelledby="lenTitle" aria-hidden="true" inert>
@@ -1614,9 +1654,13 @@ const textures=[
 ];
 const tp=document.getElementById('texturePanels');
 textures.forEach(([name,note,img,filter])=>{
-  const b=document.createElement('button');b.className='tpanel';
+  const b=document.createElement('button');b.className='tpanel';b.type='button';
+  b.setAttribute('aria-haspopup','dialog');
+  b.setAttribute('aria-label','Open '+name+' wigs');
   b.innerHTML=`<span class="img" style="--bgc:${bgcOf(img)}"><img src="${img}" alt="${name} hair texture"></span><span class="cap"><span>${name}<small>${note}</small></span><svg class="icon"><use href="#i-arrow"/></svg></span>`;
-  b.onclick=()=>{setFilter(filter);document.getElementById('shop').scrollIntoView({behavior:'smooth'})};
+  /* Opens the texture small page — it does not scroll down
+     to the shop section. */
+  b.onclick=()=>openTexturePage(name,note,filter,b);
   tp.appendChild(b);
 });
 
@@ -1736,7 +1780,7 @@ document.getElementById('quickAddBag').onclick=()=>{
 };
 document.getElementById('quickLengthGuide').onclick=()=>openLengthModal('quick');
 document.getElementById('viewDetails').onclick=()=>{openQuick(heroWigs,active,colour)};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeHelp();closeQuick();closeLenSheet();closeLengthModal();closeDrawer()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const quickWasOpen=quickView.classList.contains('open');closeHelp();closeQuick();closeLenSheet();closeLengthModal();closeDrawer();if(!quickWasOpen&&typeof closeTexturePage==='function')closeTexturePage()}});
 
 /* 32 products — a different female model for every style */
 const M=slug=>`assets/full/wigs/${slug}.jpg`;
@@ -1842,6 +1886,66 @@ grid.addEventListener('click',e=>{
 grid.addEventListener('pointerdown',e=>{
   const ph=e.target.closest('[data-product]');if(ph)preloadVariants(products[+ph.dataset.product]);
 },{passive:true});
+/* Shop by Texture small page: the texture's wigs in a grid,
+   each with Add to Bag and Order; tapping a wig opens quick
+   view over this page (quick view's arrows stay inside this
+   texture's list). The background is scroll-locked while it
+   is open; closing restores the exact position behind it. */
+const texturePage=document.getElementById('texturePage'),textureGrid=document.getElementById('textureGrid');
+let textureList=[],textureReturnFocus=null;
+function openTexturePage(name,note,filter,trigger){
+  touched();
+  textureList=products.filter(p=>p.cat===filter);
+  document.getElementById('texturePageTitle').textContent=name;
+  document.getElementById('texturePageNote').textContent=note;
+  document.getElementById('texturePageCount').textContent=textureList.length+(textureList.length===1?' wig':' wigs');
+  textureGrid.innerHTML=textureList.map((p,i)=>`<article class="card">
+    <div class="photo" data-tex-product="${i}" role="button" tabindex="0" aria-label="Quick view ${p.name}" title="Quick view ${p.name}" style="cursor:pointer;--bgc:${bgcOf(p.img)}">${p.badge?`<span class="badge">${p.badge}</span>`:''}<img src="${p.img}" alt="${p.name} worn by a model" loading="lazy" decoding="async"><button type="button" class="like-btn" data-like="${p.base}" data-like-name="${p.name}" aria-pressed="false" aria-label="Like ${p.name}"><svg class="icon"><use href="#i-heart"/></svg></button></div>
+    <h3>${p.name}</h3><p>${p.spec}</p>
+    <div class="row"><span class="dm">DM for price</span></div>
+    <div class="card-actions"><button type="button" class="card-add" data-tex-add="${i}" aria-label="Add ${p.name} to bag">Add to Bag</button><a class="order" target="_blank" rel="noopener" href="${waLink('Hello Dess Wigs, I want the '+p.name+'. How much is it?')}" aria-label="Order ${p.name} on WhatsApp"><svg class="icon wa" aria-hidden="true"><use href="#i-wa"/></svg>Order</a></div>
+  </article>`).join('');
+  syncLikes();
+  textureReturnFocus=trigger||document.activeElement;
+  texturePage.classList.add('open');texturePage.setAttribute('aria-hidden','false');
+  texturePage.scrollTop=0;
+  document.body.classList.add('texture-open');
+  lockScroll('texture');
+  document.getElementById('textureClose').focus({preventScroll:true});
+}
+function closeTexturePage(){
+  if(!texturePage.classList.contains('open'))return;
+  texturePage.classList.remove('open');texturePage.setAttribute('aria-hidden','true');
+  document.body.classList.remove('texture-open');
+  unlockScroll('texture');
+  if(textureReturnFocus&&textureReturnFocus.focus)textureReturnFocus.focus({preventScroll:true});
+}
+document.getElementById('textureClose').onclick=closeTexturePage;
+textureGrid.addEventListener('click',e=>{
+  if(e.target.closest('[data-like]'))return;
+  const addBtn=e.target.closest('[data-tex-add]');
+  if(addBtn){
+    /* Same as the shop grid: straight into the bag in the
+       wig's own colour, staying on this page. */
+    const p=textureList[+addBtn.dataset.texAdd];
+    addToBag(p,p.defColour,'');
+    addBtn.textContent='Added';addBtn.classList.add('added');
+    clearTimeout(addBtn._bagTimer);
+    addBtn._bagTimer=setTimeout(()=>{addBtn.textContent='Add to Bag';addBtn.classList.remove('added')},1800);
+    showToast(p.name+' added to your bag · '+bagTotalQty()+' in bag');
+    return;
+  }
+  const ph=e.target.closest('[data-tex-product]');if(!ph)return;
+  openQuick(textureList,+ph.dataset.texProduct);
+});
+textureGrid.addEventListener('pointerdown',e=>{
+  const ph=e.target.closest('[data-tex-product]');if(ph)preloadVariants(textureList[+ph.dataset.texProduct]);
+},{passive:true});
+textureGrid.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ')return;
+  const ph=e.target.closest('[data-tex-product]');if(!ph||e.target.closest('[data-like]'))return;
+  e.preventDefault();openQuick(textureList,+ph.dataset.texProduct);
+});
 /* Idle-preload every colour picture (one at a time, skipped on
    data-saver / slow connections) so any colour tap, on any
    style, swaps instantly with no movement. */
